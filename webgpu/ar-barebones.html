@@ -101,6 +101,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
       let xrRefSpace = null;
 
       // WebGPU scene globals.
+      let canvasFrame = null;
       let gpuDevice = null;
       let gpuContext = null;
       let gpuUniformBuffer = null;
@@ -173,13 +174,13 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
           return;
         }
 
+        await initWebGPU();
+        canvasFrame = requestAnimationFrame(onFrame);
+
         // Updates the button to start an XR session when clicked.
         xrButton.addEventListener('click', onButtonClicked);
         xrButton.textContent = 'Enter AR';
         xrButton.disabled = false;
-
-        await initWebGPU();
-        requestAnimationFrame(onFrame);
       }
 
       // Initializes WebGPU resources
@@ -290,6 +291,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
       // Called when we've successfully acquired a XRSession. In response we
       // will set up the necessary session state and kick off the frame loop.
       async function onSessionStarted(session) {
+        // A pending canvas frame cannot use the XR pipeline if the formats differ.
+        cancelAnimationFrame(canvasFrame);
         xrSession = session;
         xrButton.textContent = 'Exit AR';
 
@@ -344,7 +347,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
           await initWebGPU();
         }
 
-        requestAnimationFrame(onFrame);
+        canvasFrame = requestAnimationFrame(onFrame);
       }
 
       // Called every time the XRSession requests that a new frame be drawn.
@@ -420,10 +423,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
       // Does a standard render to the canvas
       function onFrame(time) {
-        // If a session has started since the last frame don't request a new one.
-        if (!xrSession) {
-          requestAnimationFrame(onFrame);
-        }
+        canvasFrame = requestAnimationFrame(onFrame);
 
         const commandEncoder = gpuDevice.createCommandEncoder();
 
