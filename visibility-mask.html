@@ -1,0 +1,173 @@
+<!doctype html>
+<!--
+Copyright 2018 The Immersive Web Community Group
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of
+this software and associated documentation files (the "Software"), to deal in
+the Software without restriction, including without limitation the rights to
+use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software is furnished to do so,
+subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS
+FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR
+COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
+IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
+CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+-->
+<html>
+  <head>
+    <meta charset='utf-8'>
+    <meta name='viewport' content='width=device-width, initial-scale=1, user-scalable=no'>
+    <meta name='mobile-web-app-capable' content='yes'>
+    <meta name='apple-mobile-web-app-capable' content='yes'>
+    <link rel='icon' type='image/png' sizes='32x32' href='favicon-32x32.png'>
+    <link rel='icon' type='image/png' sizes='96x96' href='favicon-96x96.png'>
+    <link rel='stylesheet' href='css/common.css'>
+
+    <title>Visibility Masks</title>
+    <style>
+      main { display: flex; flex-wrap: wrap; justify-content: center; }
+      figure { margin: 0.5em; width: min(90vw, 360px); }
+      figure canvas { position: static; height: auto; background: #182330; }
+    </style>
+  </head>
+  <body>
+    <header>
+      <details open>
+        <summary>Visibility Masks</summary>
+        <p>
+          Enter VR, then return to this page to inspect the last visibility
+          mask reported for each view. The shaded triangles show which parts
+          of the view the headset displays. The VR scene renders normally.
+          <a class="back" href="./">Back</a>
+        </p>
+        <p id="status" role="status">Checking for immersive VR…</p>
+      </details>
+    </header>
+    <main></main>
+    <script type="module">
+      import {WebXRButton} from './js/util/webxr-button.js';
+      import {Scene} from './js/render/scenes/scene.js';
+      import {Renderer, createWebGLContext} from './js/render/core/renderer.js';
+      import {SkyboxNode} from './js/render/nodes/skybox.js';
+      import {vec3} from './js/render/math/gl-matrix.js';
+
+      const status = document.querySelector('#status');
+      const output = document.querySelector('main');
+      const button = new WebXRButton({
+        onRequestSession: () => navigator.xr.requestSession('immersive-vr').then(startSession),
+        onEndSession: session => session.end()
+      });
+      document.querySelector('header').appendChild(button.domElement);
+
+      async function checkSupport() {
+        const supported = navigator.xr && await navigator.xr.isSessionSupported('immersive-vr');
+        button.enabled = !!supported;
+        status.textContent = supported ? 'Ready to enter VR.' : 'Immersive VR is unavailable.';
+      }
+      checkSupport().catch(error => { status.textContent = error.message; });
+
+      async function startSession(session) {
+        const pending = new Map();
+        const figures = new Map();
+
+        // Register before awaiting initialization. The first event can arrive
+        // before a matching XRView is available.
+        session.addEventListener('visibilitymaskchange', event => {
+          pending.set(event.index, event);
+        });
+
+        output.replaceChildren();
+        status.textContent = 'Waiting for visibility masks…';
+        button.setSession(session);
+        session.addEventListener('end', () => {
+          button.setSession(null);
+          if (!figures.size) {
+            status.textContent = 'This session reported no visibility masks.';
+          }
+        });
+
+        try {
+          const gl = createWebGLContext({xrCompatible: true});
+          const scene = new Scene();
+          scene.addNode(new SkyboxNode({url: 'media/textures/milky-way-2k.png'}));
+          scene.setRenderer(new Renderer(gl));
+          const layer = new XRWebGLLayer(session, gl);
+          session.updateRenderState({baseLayer: layer});
+          const space = await session.requestReferenceSpace('local');
+
+          function onFrame(time, frame) {
+            session.requestAnimationFrame(onFrame);
+            const pose = frame.getViewerPose(space);
+            if (!pose) return;
+
+            for (const [index, mask] of pending) {
+              const view = pose.views[index];
+              if (!view || view.eye !== mask.eye) continue;
+              const viewport = layer.getViewport(view);
+              if (!viewport || !viewport.width || !viewport.height) continue;
+
+              if (!figures.has(index)) {
+                figures.set(index, document.createElement('figure'));
+                output.appendChild(figures.get(index));
+              }
+              drawMask(figures.get(index), mask, view.projectionMatrix, viewport);
+              pending.delete(index);
+              status.textContent = 'Last reported mask for each view';
+            }
+
+            scene.startFrame();
+            scene.drawXRFrame(frame, pose);
+            scene.endFrame();
+          }
+          session.requestAnimationFrame(onFrame);
+        } catch (error) {
+          await session.end();
+          status.textContent = error.message;
+          throw error;
+        }
+      }
+
+      function drawMask(figure, mask, projection, viewport) {
+        const canvas = document.createElement('canvas');
+        canvas.width = 512;
+        canvas.height = Math.round(canvas.width * viewport.height / viewport.width);
+        const ctx = canvas.getContext('2d');
+        const caption = document.createElement('figcaption');
+        caption.textContent = `View ${mask.index} (${mask.eye}) · `;
+        figure.replaceChildren(canvas, caption);
+
+        const {vertices, indices} = mask;
+        ctx.fillStyle = '#59d6bf';
+        if (!vertices.length || !indices.length) {
+          ctx.fillRect(0, 0, canvas.width, canvas.height);
+          caption.textContent += 'Full view';
+          return;
+        }
+
+        // The mask is in view space at z = -1. Use only the projection,
+        // without the viewer's pose, then map clip coordinates to the canvas.
+        ctx.translate(canvas.width / 2, canvas.height / 2);
+        ctx.scale(canvas.width / 2, -canvas.height / 2);
+        const point = vec3.create();
+        for (let i = 0; i < indices.length; i += 3) {
+          ctx.beginPath();
+          for (let j = 0; j < 3; ++j) {
+            const offset = 2 * indices[i + j];
+            vec3.set(point, vertices[offset], vertices[offset + 1], -1);
+            vec3.transformMat4(point, point, projection);
+            ctx.lineTo(point[0], point[1]);
+          }
+          ctx.fill();
+        }
+        const count = indices.length / 3;
+        caption.textContent += count === 1 ? '1 triangle' : `${count} triangles`;
+      }
+    </script>
+  </body>
+</html>
