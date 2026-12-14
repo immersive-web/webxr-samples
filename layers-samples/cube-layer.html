@@ -126,10 +126,6 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
       document.body.appendChild(gl.canvas);
       gl.clearColor(0.0, 0, 0, 0.0);
 
-      function onResize() {
-        gl.canvas.width = gl.canvas.clientWidth * window.devicePixelRatio;
-        gl.canvas.height = gl.canvas.clientHeight * window.devicePixelRatio;
-      }
       window.addEventListener('resize', onResize);
       onResize();
 
@@ -138,6 +134,11 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
       // Util for rendering stereo layers
       stereoUtil = new VRStereoUtil(gl);
+    }
+
+    function onResize() {
+      gl.canvas.width = gl.canvas.clientWidth * window.devicePixelRatio;
+      gl.canvas.height = gl.canvas.clientHeight * window.devicePixelRatio;
     }
 
     // We'll use the minimum of our system-imposed max cube map size and the
@@ -207,6 +208,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
     function onSessionStarted(session) {
       xrSession = session;
+      xrButton.setSession(session);
       scene.inputRenderer.useProfileControllerMeshes(session);
       session.addEventListener('end', onSessionEnded);
 
@@ -221,14 +223,15 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
         CUBE_TEXTURE_MONO_PATH;
 
       session.requestReferenceSpace('local').then((refSpace) => {
+        if (session !== xrSession) return;
         xrRefSpace = refSpace;
         projLayer = xrGLFactory.createProjectionLayer({ space: refSpace, stencil: false });
         session.updateRenderState({ layers: [projLayer] });
 
         // Loading texture is async, create layer and update render state when done
         let imageElement = document.createElement('img');
-        imageElement.src = cubeImagePath;
         imageElement.onload = function () {
+          if (session !== xrSession) return;
           imageElement = flipImage(imageElement);
           cubeFaceSize = getCubeTextureSize(imageElement);
           cubeImageElement = imageElement;
@@ -241,6 +244,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
           });
           session.updateRenderState({ layers: [cubeLayer, projLayer] });
         }
+        imageElement.src = cubeImagePath;
 
         session.requestAnimationFrame(onXRFrame);
       });
@@ -261,10 +265,18 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
     }
 
     function onSessionEnded(event) {
-      if (event.session.isImmersive) {
-        xrButton.setSession(null);
-        cubeImageElement = null;
-      }
+      if (event.session !== xrSession) return;
+      xrButton.setSession(null);
+      window.removeEventListener('resize', onResize);
+      gl.canvas.remove();
+      cubeLayer = null;
+      cubeImageElement = null;
+      projLayer = null;
+      xrGLFactory = null;
+      xrFramebuffer = null;
+      stereoUtil = null;
+      renderer = null;
+      xrRefSpace = null;
       xrSession = null;
       gl = null;
     }
